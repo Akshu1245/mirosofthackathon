@@ -9,6 +9,8 @@ type AccessTokenPayload = {
   userId: number;
   sessionId: string;
   type: "access";
+  /** Expiry as a Unix timestamp in seconds (from the JWT `exp` claim). */
+  exp?: number;
 };
 
 type RefreshTokenPayload = {
@@ -55,14 +57,19 @@ export async function verifyAccessToken(token: string): Promise<AccessTokenPaylo
     const { payload } = await jwtVerify(token, getSecret(), {
       algorithms: ["HS256"],
     });
-    const { userId, sessionId, type } = payload as Record<string, unknown>;
+    const { userId, sessionId, type, exp } = payload as Record<string, unknown>;
 
     if (type !== "access" || typeof userId !== "number" || typeof sessionId !== "string") {
       logger.warn("[Tokens] Access token payload missing required fields");
       throw new SessionExpiredError("Invalid token structure");
     }
 
-    return { userId, sessionId, type: "access" };
+    return {
+      userId,
+      sessionId,
+      type: "access",
+      ...(typeof exp === "number" ? { exp } : {}),
+    };
   } catch (err) {
     if (err instanceof SessionExpiredError) throw err;
     logger.warn({ err: String(err) }, "[Tokens] Access token verification failed");

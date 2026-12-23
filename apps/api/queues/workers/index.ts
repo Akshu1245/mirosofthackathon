@@ -1,4 +1,6 @@
 import { logger } from "../../_core/logger";
+import { closePool } from "../../_core/dbPool";
+import { redis } from "../../_core/cache";
 import { startScanWorker, stopScanWorker } from "./scanWorker";
 import { startWebhookWorker, stopWebhookWorker } from "./webhookWorker";
 import { startEmailWorker, stopEmailWorker } from "./emailWorker";
@@ -22,18 +24,40 @@ if (process.env.REDIS_URL) {
   );
 }
 
-// Graceful shutdown
+// Graceful shutdown: let running jobs finish (BullMQ Worker.close waits for
+// them), then close the DB pool. A hard deadline keeps us inside the platform's
+// kill window; jobs still running then are retried by BullMQ (stalled-job check).
+const SHUTDOWN_TIMEOUT_MS = Number(process.env.SHUTDOWN_TIMEOUT_MS || 25_000);
+let shuttingDown = false;
+
 async function shutdown(signal: string): Promise<void> {
-  logger.info({ signal }, "[Workers] Shutting down");
-  await Promise.all([
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info({ signal, timeoutMs: SHUTDOWN_TIMEOUT_MS }, "[Workers] Shutting down");
+
+  const forceTimer = setTimeout(() => {
+    logger.error("[Workers] Shutdown timed out; forcing exit");
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  forceTimer.unref?.();
+
+  const results = await Promise.allSettled([
     stopScanWorker(),
     stopWebhookWorker(),
     stopEmailWorker(),
     stopTelemetryWorker(),
     stopPrScanWorker(),
   ]);
-  logger.info("[Workers] All workers stopped");
-  process.exit(0);
+  const failed = results.filter((r) => r.status === "rejected");
+  for (const r of failed) {
+    logger.warn({ err: (r as PromiseRejectedResult).reason }, "[Workers] Worker failed to stop");
+  }
+  await closePool();
+  await redis.quit().catch(() => redis.disconnect());
+
+  clearTimeout(forceTimer);
+  logger.info({ failed: failed.length }, "[Workers] All workers stopped");
+  process.exit(failed.length > 0 ? 1 : 0);
 }
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));

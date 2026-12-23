@@ -13,20 +13,5 @@ updates:
       prefix: "chore"
       include: "scope"
 
-  - package-ecosystem: "npm"
-    directory: "/devpulse-frontend"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "frontend"
-
-  - package-ecosystem: "npm"
-    directory: "/devpulse-vscode"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "vscode-extension"
+  # apps/web and apps/vscode-extension are pnpm workspace members, so the
+  # root entry above covers them (the old devpulse-* directories no longer exist).
