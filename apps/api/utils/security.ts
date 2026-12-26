@@ -66,28 +66,8 @@ export async function verifyWebSocketAuth(
       }
     }
 
-    // 2. Fall back to legacy rakshex_session cookie (unsigned base64 JSON) if JWT not valid/present
-    if (!userId) {
-      const token = cookies["rakshex_session"];
-      if (token) {
-        let sessionData: any;
-        try {
-          sessionData = JSON.parse(Buffer.from(token, "base64").toString("utf-8"));
-        } catch {
-          return null;
-        }
-        if (
-          sessionData &&
-          typeof sessionData === "object" &&
-          typeof sessionData.userId === "number" &&
-          sessionData.userId > 0
-        ) {
-          if (typeof sessionData.expiresAt === "number" && sessionData.expiresAt > Date.now()) {
-            userId = sessionData.userId;
-          }
-        }
-      }
-    }
+    // The legacy `rakshex_session` cookie (unsigned base64 JSON) is no longer
+    // accepted: it could be forged to impersonate any user.
 
     if (!userId) return null;
 

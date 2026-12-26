@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 test.describe("Smoke: public pages", () => {
   test("landing page loads", async ({ page }) => {
     await page.goto("/");
-    await expect(page).toHaveTitle(/DevPulse|Rakshex/i);
+    await expect(page).toHaveTitle(/RaksHex/i);
   });
 
   test("login page loads", async ({ page }) => {

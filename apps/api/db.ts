@@ -2,7 +2,6 @@ import crypto from "crypto";
 import { eq, and, or, inArray, isNull, desc, gte, lt, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
 
 /** Generate a cryptographically secure ID with a prefix — replaces Math.random() */
 function secureId(prefix: string): string {
@@ -116,6 +115,7 @@ import {
   ValidationError,
 } from "./_core/errors";
 import { logger } from "./_core/logger";
+import { getPool } from "./_core/dbPool";
 import { toNumber } from "./utils/decimal";
 import { sendWelcomeEmail } from "./email";
 import {
@@ -144,12 +144,8 @@ export async function getDb() {
   if (!_dbInitPromise) {
     _dbInitPromise = (async () => {
       try {
-        const pool = new Pool({
-          connectionString: process.env.DATABASE_URL,
-          max: 20,
-          idleTimeoutMillis: 30000,
-          connectionTimeoutMillis: 5000,
-        });
+        const pool = getPool();
+        if (!pool) return null;
         // Test the connection before caching
         await pool.query("SELECT 1");
         _db = drizzle(pool);
@@ -158,6 +154,8 @@ export async function getDb() {
       } catch (error) {
         logger.warn({ err: error }, "[Database] Failed to connect");
         _db = null;
+        // Let the next call retry instead of caching the failure forever.
+        _dbInitPromise = null;
         return null;
       }
     })();

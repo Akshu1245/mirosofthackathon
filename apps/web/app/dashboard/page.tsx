@@ -82,6 +82,8 @@ export default function Dashboard() {
 
     const s = io(url, {
       path: "/ws",
+      // Send the access_token cookie with the handshake (API is cross-origin).
+      withCredentials: true,
       transports: ["websocket", "polling"],
       reconnection: true,
       reconnectionDelay: 3000,

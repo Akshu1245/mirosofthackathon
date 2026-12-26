@@ -1,7 +1,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
 import { logger } from "../_core/logger";
+import { getPool } from "../_core/dbPool";
 import { eq, desc } from "drizzle-orm";
 import { assertDb } from "../_core/errors";
 import {
@@ -17,10 +17,8 @@ let _db: NodePgDatabase<Record<string, unknown>> | null = null;
 export async function getDb() {
   if (!_db && process.env.DATABASE_URL) {
     try {
-      const pool = new Pool({
-        connectionString: process.env.DATABASE_URL,
-        max: 20,
-      });
+      const pool = getPool();
+      if (!pool) return null;
       _db = drizzle(pool);
     } catch (error) {
       logger.warn({ err: error }, "[Database] Failed to connect");

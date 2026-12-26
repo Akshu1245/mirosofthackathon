@@ -12,7 +12,8 @@ export function createDb(databaseUrl?: string) {
     url.includes("supabase.co");
   const pool = new pg.Pool({
     connectionString: url,
-    max: 20,
+    // Scripts (migrate/seed) need few connections; honour the same limit as the API.
+    max: Math.min(100, Math.max(1, Number.parseInt(process.env.DB_POOL_MAX ?? "", 10) || 10)),
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
     ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),

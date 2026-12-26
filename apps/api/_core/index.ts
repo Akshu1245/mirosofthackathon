@@ -45,6 +45,7 @@ import {
 import { verifyWebhookSignature } from "../utils/security";
 import { handleGitHubWebhook } from "../api/github";
 import { redis } from "./cache";
+import { closePool } from "./dbPool";
 import { getDb } from "../db";
 import { registerOpenAiGatewayRoutes } from "../services/gateway/openAiProxy";
 import { registerAnthropicGatewayRoutes } from "../services/gateway/anthropicProxy";
@@ -179,6 +180,10 @@ function scrubSentryEvent(event: Sentry.Event): void {
     event.contexts = scrubObject(event.contexts) as typeof event.contexts;
   }
 }
+
+/** Set when SIGTERM/SIGINT arrives; readiness then reports 503 so the load
+ * balancer stops sending new traffic while in-flight requests finish. */
+let isShuttingDown = false;
 
 async function startServer() {
   // Validate config before starting anything
@@ -538,6 +543,10 @@ async function startServer() {
   });
 
   app.get("/api/health/ready", async (_req, res) => {
+    if (isShuttingDown) {
+      res.status(503).json({ status: "shutting down" });
+      return;
+    }
     const checks = await runDependencyHealth();
     const ready = checks.db === "ok" && checks.redis === "ok";
     res.status(ready ? 200 : 503).json({
@@ -1208,6 +1217,9 @@ async function startServer() {
     logger.warn({ preferredPort, port }, "[Server] Preferred port busy, using fallback");
   }
 
+  let redTeamScheduler: { stop: () => void } | null = null;
+  let antiSleepTimer: NodeJS.Timeout | null = null;
+
   server.listen(port, async () => {
     logger.info(
       {
@@ -1225,7 +1237,7 @@ async function startServer() {
     startSecurityEventsFlusher();
     scheduleWeeklyDigest();
     if (process.env.RAKSHEX_REDTEAM_SCHEDULER !== "disabled") {
-      startRedTeamScheduler(60_000);
+      redTeamScheduler = startRedTeamScheduler(60_000);
       logger.info("[Server] Continuous red-team scheduler started");
     }
 
@@ -1237,7 +1249,7 @@ async function startServer() {
       : "https://rakshex-backend.onrender.com/api/health/live";
 
     logger.info({ pingTarget }, "[Render Keep-Alive] Anti-sleep pinger initialized (10m interval)");
-    const antiSleepTimer = setInterval(
+    antiSleepTimer = setInterval(
       async () => {
         try {
           const response = await fetch(pingTarget);
@@ -1266,13 +1278,32 @@ async function startServer() {
   });
 
   // ── Graceful shutdown ──────────────────────────────────────────────────────
+  // Render/Railway send SIGTERM and kill the container ~30 s later, so the
+  // whole sequence must finish inside SHUTDOWN_TIMEOUT_MS (default 25 s).
   let shuttingDown = false;
   const SHUTDOWN_TIMEOUT_MS = Number(process.env.SHUTDOWN_TIMEOUT_MS || 25_000);
+  // How long in-flight HTTP requests get before open connections are cut.
+  const DRAIN_MS = Math.min(
+    Number(process.env.SHUTDOWN_DRAIN_MS || 10_000),
+    Math.max(0, SHUTDOWN_TIMEOUT_MS - 5_000),
+  );
+
+  const step = async (name: string, fn: () => unknown) => {
+    try {
+      await fn();
+    } catch (err) {
+      logger.warn({ err, step: name }, "[Server] Shutdown step failed");
+    }
+  };
 
   const handleShutdown = (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    logger.info({ signal, timeoutMs: SHUTDOWN_TIMEOUT_MS }, "[Server] Graceful shutdown started");
+    isShuttingDown = true;
+    logger.info(
+      { signal, timeoutMs: SHUTDOWN_TIMEOUT_MS, drainMs: DRAIN_MS },
+      "[Server] Graceful shutdown started",
+    );
 
     const forceTimer = setTimeout(() => {
       logger.error("[Server] Shutdown timed out; forcing exit");
@@ -1280,21 +1311,44 @@ async function startServer() {
     }, SHUTDOWN_TIMEOUT_MS);
     forceTimer.unref?.();
 
-    server.close(async () => {
-      try {
-        await flushSecurityEventsOnShutdown();
-      } catch (err) {
-        logger.warn({ err }, "[Server] Failed to flush events on shutdown");
-      }
-      try {
-        await redis.quit().catch(() => redis.disconnect());
-      } catch {
-        /* best effort */
-      }
+    void (async () => {
+      // 1. Stop starting new background work.
+      redTeamScheduler?.stop();
+      if (antiSleepTimer) clearInterval(antiSleepTimer);
+
+      // 2. Close WebSockets: open sockets would otherwise keep server.close()
+      //    waiting until the force timer fired (exit code 1 on every deploy).
+      await step("websocket", () => wsManager.close());
+
+      // 3. Stop accepting HTTP connections and let in-flight requests finish.
+      //    Idle keep-alive sockets are closed now; busy ones after DRAIN_MS.
+      const httpClosed = new Promise<void>((resolve) => server.close(() => resolve()));
+      server.closeIdleConnections?.();
+      const drainTimer = setTimeout(() => {
+        logger.warn("[Server] Drain window over; closing remaining connections");
+        server.closeAllConnections?.();
+      }, DRAIN_MS);
+      drainTimer.unref?.();
+      await httpClosed;
+      clearTimeout(drainTimer);
+
+      // 4. Flush buffers and close dependencies, DB last (others may write to it).
+      await step("security-events", () => flushSecurityEventsOnShutdown());
+      await step("job-queue", async () => {
+        const { getJobQueue } = await import("../services/jobQueue");
+        await getJobQueue().shutdown();
+      });
+      await step("bullmq-queues", async () => {
+        const { closeQueues } = await import("../queues");
+        await closeQueues();
+      });
+      await step("redis", () => redis.quit().catch(() => redis.disconnect()));
+      await step("db-pool", () => closePool());
+
       clearTimeout(forceTimer);
       logger.info("[Server] Closed cleanly");
       process.exit(0);
-    });
+    })();
   };
 
   process.on("SIGTERM", () => handleShutdown("SIGTERM"));
