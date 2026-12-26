@@ -21,6 +21,8 @@ COPY . .
 RUN pnpm run build
 
 FROM node:22-alpine AS runtime
+# Pull patched Alpine packages (e.g. busybox CVE-2026-124747) on top of the base image.
+RUN apk upgrade --no-cache
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000

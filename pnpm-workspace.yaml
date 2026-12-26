@@ -34,3 +34,6 @@ overrides:
   axios: "^1.21.0"
   "zod@>=4.0.0": "^4.6.6"
   "tar@<8.0.2": "^8.0.2"
+  # Trivy container scan (runtime image ships the full node_modules):
+  "tinypool@<2.1.1": "2.1.2"
+  "parse5@<8.1.1": "^8.1.1"
