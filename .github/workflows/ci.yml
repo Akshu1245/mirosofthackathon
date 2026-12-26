@@ -230,7 +230,9 @@ jobs:
   migration:
     name: Migration
     needs: [integration]
-    runs-on: ubuntu-latest
+    # ubuntu-latest is now 26.04, whose pg_dump (17+) writes
+    # `SET transaction_timeout`, which the postgres:15 service rejects on restore.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:15-alpine
@@ -266,7 +268,8 @@ jobs:
   e2e:
     name: E2E
     needs: [integration, build]
-    runs-on: ubuntu-latest
+    # Playwright's chromium install doesn't support ubuntu 26.04 (ubuntu-latest) yet.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:15-alpine
