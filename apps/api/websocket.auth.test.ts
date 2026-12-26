@@ -52,7 +52,11 @@ describe("authenticateSocketToken", () => {
 
   it("rejects a token with no exp claim", async () => {
     const d = deps({
-      verifyAccessToken: vi.fn(async () => ({ userId: 7, sessionId: "s1", type: "access" as const })),
+      verifyAccessToken: vi.fn(async () => ({
+        userId: 7,
+        sessionId: "s1",
+        type: "access" as const,
+      })),
     });
     await expect(authenticateSocketToken("good", d)).resolves.toBeNull();
   });

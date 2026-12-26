@@ -4,13 +4,7 @@ import path from "path";
 export default defineConfig({
   test: {
     include: ["server/**/*.test.ts", "server/**/*.test.tsx", "packages/**/*.test.ts"],
-    exclude: [
-      "rakshex-frontend/**",
-      "rakshex-vscode/**",
-      "e2e/**",
-      "node_modules/**",
-      "dist/**",
-    ],
+    exclude: ["rakshex-frontend/**", "rakshex-vscode/**", "e2e/**", "node_modules/**", "dist/**"],
   },
   resolve: {
     alias: {

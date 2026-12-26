@@ -232,7 +232,8 @@ class WebSocketManager {
           continue;
         }
         const session = await this.deps.getActiveUserSessionById(sessionId);
-        const user = session && session.userId === userId ? await this.deps.getUserById(userId) : null;
+        const user =
+          session && session.userId === userId ? await this.deps.getUserById(userId) : null;
         const locked = user?.lockedUntil && new Date(user.lockedUntil).getTime() > Date.now();
         if (!user || locked) {
           logger.info({ socketId: socket.id }, "[WebSocket] Session revoked; disconnecting");
